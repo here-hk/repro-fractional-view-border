@@ -1,0 +1,19 @@
+{
+    "devtools_port": 9090,
+    "licenseKey": "openfin-demo-license-key",
+    "runtime": {
+        "arguments": "",
+        "version": "45.150.102.16"
+    },
+    "startup_app": {
+        "name": "repro-fractional-view-border",
+        "uuid": "repro-fractional-view-border",
+        "url": "http://localhost:8081/index.html",
+        "autoShow": true,
+        "defaultWidth": 800,
+        "defaultHeight": 500,
+        "defaultTop": 40,
+        "defaultLeft": 40,
+        "saveWindowState": false
+    }
+}

@@ -1,0 +1,127 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Fractional view bounds repro</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                background: #111;
+                color: #ddd;
+                font: 12px/1.4 monospace;
+                overflow: hidden;
+                display: flex;
+                flex-direction: column;
+            }
+            #bar {
+                padding: 4px 8px;
+                box-sizing: border-box;
+                overflow-wrap: anywhere;
+            }
+            /* Same shape as the Workspace layout: a bordered wrapper with an absolutely positioned placeholder. */
+            #frame {
+                position: relative;
+                margin: 0 8px;
+                flex: 1;
+                margin-bottom: 8px;
+                min-height: 0;
+                border: 1px solid #ce080a;
+                box-sizing: border-box;
+            }
+            table { border-collapse: collapse; margin-top: 4px; }
+            th, td { padding: 1px 10px 1px 0; text-align: left; font-weight: normal; white-space: nowrap; }
+            th { color: #888; }
+            .bad { color: #ff6b6b; }
+            .warn { color: #ffcc66; }
+            .ok { color: #7bd88f; }
+            #verdict { margin-top: 4px; font-weight: bold; }
+            #slot {
+                position: absolute;
+                inset: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="bar">
+            <label>
+                bounds sent to the runtime:
+                <select id="mode">
+                    <option value="floor">floor (what the layout did before)</option>
+                    <option value="inset">inset (round inwards, in device pixels)</option>
+                    <option value="raw">raw fractional numbers</option>
+                </select>
+            </label>
+            <div id="info"></div>
+        </div>
+        <div id="frame"><div id="slot"></div></div>
+        <script>
+            const slot = document.getElementById('slot');
+            const info = document.getElementById('info');
+            const modeEl = document.getElementById('mode');
+            let view;
+
+            const boundsFor = (r, mode) => {
+                const s = window.devicePixelRatio;
+                if (mode === 'raw') return { left: r.left, top: r.top, width: r.width, height: r.height };
+                if (mode === 'floor') {
+                    return { left: Math.floor(r.left), top: Math.floor(r.top), width: Math.floor(r.width), height: Math.floor(r.height) };
+                }
+                const up = (d) => Math.ceil(Math.ceil(d * s - 0.001) / s - 0.001);
+                const down = (d) => Math.floor(Math.floor(d * s - 1 + 0.001) / s + 0.001);
+                const left = up(r.left);
+                const top = up(r.top);
+                return { left, top, width: Math.max(0, down(r.right) - left), height: Math.max(0, down(r.bottom) - top) };
+            };
+
+            const update = async () => {
+                if (!view) return;
+                const r = slot.getBoundingClientRect();
+                const dpr = window.devicePixelRatio;
+                const sent = boundsFor(r, modeEl.value);
+                await view.showAt(sent);
+                const got = await view.getBounds();
+                const f = (n, d = 2) => Number(n.toFixed(d));
+                // gap = how far the view stays inside the page's placeholder (what is left for the border). Negative = view covers the border.
+                const rows = [
+                    ['left', r.left, sent.left, got.left, got.left - r.left],
+                    ['top', r.top, sent.top, got.top, got.top - r.top],
+                    ['right', r.right, sent.left + sent.width, got.left + got.width, r.right - (got.left + got.width)],
+                    ['bottom', r.bottom, sent.top + sent.height, got.top + got.height, r.bottom - (got.top + got.height)]
+                ].map(([side, want, sentEdge, gotEdge, gapDip]) => ({ side, want, sentEdge, gotEdge, gapPx: gapDip * dpr }));
+                const gaps = rows.map((x) => x.gapPx);
+                const spread = Math.max(...gaps) - Math.min(...gaps);
+                const covered = rows.filter((x) => x.gapPx < -0.001);
+                const changed = rows.filter((x) => x.sentEdge !== x.gotEdge);
+                const cls = (x) => (x.gapPx < -0.001 ? 'bad' : '');
+                const tr = rows
+                    .map((x) => `<tr class="${cls(x)}"><td>${x.side}</td><td>${f(x.want, 3)}</td><td>${x.sentEdge}</td><td>${x.gotEdge}${x.sentEdge !== x.gotEdge ? ' (changed!)' : ''}</td><td>${f(x.gapPx)}${x.gapPx < -0.001 ? ' covers border' : ''}</td></tr>`)
+                    .join('');
+                let verdict;
+                if (covered.length) verdict = `<span class="bad">DIFF: view covers the border on ${covered.map((x) => x.side).join(', ')}</span>`;
+                else if (spread > 1) verdict = `<span class="warn">UNEVEN: gaps differ by ${f(spread)} device px (min ${f(Math.min(...gaps))}, max ${f(Math.max(...gaps))})</span>`;
+                else verdict = `<span class="ok">EVEN: gaps within ${f(spread)} device px</span>`;
+                if (changed.length) verdict += ` <span class="bad">| runtime changed ${changed.map((x) => x.side).join(', ')}</span>`;
+                info.innerHTML =
+                    `devicePixelRatio ${dpr} (1 DIP = ${f(dpr)} device px) | window ${window.innerWidth}x${window.innerHeight} DIP` +
+                    `<table><tr><th>edge</th><th>page wants (DIP)</th><th>sent (DIP)</th><th>runtime has (DIP)</th><th>gap (device px)</th></tr>${tr}</table>` +
+                    `<div id="verdict">${verdict}</div>`;
+            };
+
+            (async () => {
+                view = await fin.View.create({
+                    name: 'repro-view',
+                    url: 'http://localhost:8081/view.html',
+                    target: fin.me.identity,
+                    bounds: { left: 0, top: 0, width: 100, height: 100 }
+                });
+                await view.navigate('http://localhost:8081/view.html');
+                new ResizeObserver(update).observe(slot);
+                modeEl.addEventListener('change', update);
+                window.addEventListener('resize', update);
+                update();
+            })();
+        </script>
+    </body>
+</html>
